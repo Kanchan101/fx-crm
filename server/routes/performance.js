@@ -82,7 +82,7 @@ const REACHED_INTERVIEW = `(p.status IN ('Interview','Offered','Joined') OR EXIS
 const REACHED_CLIENT = `(p.status IN ('Client Review Pending','Interview','Offered','Joined') OR EXISTS (
   SELECT 1 FROM candidate_status_history hh WHERE hh.candidate_id = p.candidate_id AND hh.job_id = p.job_id AND hh.new_status = 'Client Review Pending'))`;
 
-async function buildReport(member, days) {
+async function buildReport(member, days, { admin = false } = {}) {
   const id = member.id;
   const P = periods();
 
@@ -207,7 +207,8 @@ async function buildReport(member, days) {
     month: { ...P.month, target: monthlyTarget, achieved: num(R.month_achieved) },
     quarter: { ...P.quarter, target: quarterlyTarget, achieved: num(R.quarter_achieved), joins: num(R.quarter_joins) },
     placements: revList.rows.map(r => ({ ...r, offered_ctc: num(r.offered_ctc), invoice_amount: num(r.invoice_amount), fee_percent: num(r.fee_percent) })),
-    missing_details: missing.rows.map(r => ({ ...r, fee_percent: num(r.fee_percent) })),
+    // Offer details for past joinings are entered by Super Admins only, so only they see this list.
+    missing_details: admin ? missing.rows.map(r => ({ ...r, fee_percent: num(r.fee_percent) })) : [],
     pipeline: { offered: num(pot.offered), interviewing: num(pot.interviewing), with_client: num(pot.with_client) },
     avg_fee: Math.round(avgFee),
     avg_fee_source: num(feeRef.rows[0].mine) ? 'your past joinings' : num(feeRef.rows[0].team) ? "the team's past joinings" : avgFee ? 'budgets of roles you are working on' : null,
@@ -292,7 +293,7 @@ function insights({ member, days, target, f, top, leaderboard, clients, teamAvgR
   }
   if (revenue.missing_details.length) {
     const n = revenue.missing_details.length;
-    out.push({ tone: 'boost', text: `${s(n, 'joining')} of yours ${n === 1 ? "isn't" : "aren't"} counted in revenue yet. Add the offered CTC below to claim ${n === 1 ? 'it' : 'them'} 🏆` });
+    out.push({ tone: 'info', text: `${s(n, 'joining')} ${n === 1 ? "isn't" : "aren't"} counted in revenue yet. Add the offered CTC below (Super Admin only).` });
   }
   return out;
 }
@@ -303,7 +304,7 @@ const PERIOD = (v) => (PERIODS.includes(parseInt(v)) ? parseInt(v) : 7);
 router.get('/', authenticate, async (req, res) => {
   try {
     const member = await resolveMember(req, res); if (!member) return;
-    res.json(await buildReport(member, PERIOD(req.query.days)));
+    res.json(await buildReport(member, PERIOD(req.query.days), { admin: req.user.role === 'Super Admin' }));
   } catch (err) { console.error('Performance error:', err); res.status(500).json({ error: 'Server error' }); }
 });
 
@@ -312,7 +313,7 @@ router.post('/strategies', authenticate, async (req, res) => {
   try {
     const member = await resolveMember(req, res); if (!member) return;
     if (!callClaude) return res.status(503).json({ error: 'AI is not set up on the server.' });
-    const r = await buildReport(member, PERIOD(req.body?.days));
+    const r = await buildReport(member, PERIOD(req.body?.days), { admin: req.user.role === 'Super Admin' });
     const facts = {
       name: member.name, period_days: r.days, cv_target: r.cv_target, funnel: r.funnel,
       top_performer: r.top && { name: r.top.name, sourced: r.top.sourced },
@@ -372,8 +373,8 @@ router.put('/target/:memberId', authenticate, authorize('Super Admin'), async (r
 });
 
 // POST /api/performance/placements { pipeline_id, offered_ctc_lpa, joining_date }
-// Records a joining's offer so it counts as revenue. Allowed for the candidate's owner, the requirement's AM, or a Super Admin.
-router.post('/placements', authenticate, async (req, res) => {
+// Records a joining's offer so it counts as revenue. Super Admin only.
+router.post('/placements', authenticate, authorize('Super Admin'), async (req, res) => {
   try {
     const { pipeline_id, offered_ctc_lpa, joining_date } = req.body || {};
     const ctc = Number(offered_ctc_lpa);
@@ -385,7 +386,6 @@ router.post('/placements', authenticate, async (req, res) => {
        WHERE p.id = $1`, [pipeline_id]);
     const p = pr.rows[0];
     if (!p) return res.status(404).json({ error: 'Not found' });
-    if (req.user.role !== 'Super Admin' && req.user.id !== p.owner_id && req.user.id !== p.am_id) return res.status(403).json({ error: 'Not allowed' });
     if (p.status !== 'Joined') return res.status(400).json({ error: 'This candidate is not marked as Joined.' });
     const fee = num(p.fee_percent);
     const invoice = Math.round(ctc * 100000 * fee / 100);
