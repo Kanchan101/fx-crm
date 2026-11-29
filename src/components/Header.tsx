@@ -9,7 +9,7 @@ import { Search, Bell, Menu } from 'lucide-react';
 const PAGE_TITLES: Record<string, string> = {
   '/dashboard': 'Dashboard', '/requirements': 'Requirements', '/candidates': 'Candidates',
   '/clients': 'Clients', '/pipeline': 'Pipeline', '/interviews': 'Interviews',
-  '/reports': 'Reports', '/team': 'Team Management',
+  '/reports': 'Reports', '/team': 'Team Management', '/my-performance': 'My Performance',
 };
 
 export default function Header() {
