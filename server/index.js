@@ -20,6 +20,7 @@ const sendcvRoutes = require('./routes/sendcv');
 const publicRoutes = require('./routes/public');
 const bdRoutes = require('./routes/bd');
 const trackerRoutes = require('./routes/tracker');
+const performanceRoutes = require('./routes/performance');
 const { authenticate } = require('./middleware/auth');
 
 const app = express();
@@ -69,6 +70,7 @@ app.use('/api/outreach', authenticate, outreachRoutes);
 app.use('/api/send-cv', authenticate, sendcvRoutes);
 app.use('/api/bd', authenticate, apiLimiter, bdRoutes);
 app.use('/api/tracker', authenticate, apiLimiter, trackerRoutes);
+app.use('/api/performance', authenticate, apiLimiter, performanceRoutes);
 
 app.use((err, req, res, next) => {
   console.error('Error:', err.message);
