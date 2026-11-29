@@ -188,6 +188,11 @@ export default function RequirementsPage() {
 
   return (
     <div className="space-y-5">
+      <div className="flex items-center gap-1 border-b border-gray-200">
+        <span className="px-4 py-2 text-sm font-semibold text-fx-700 border-b-2 border-fx-600 -mb-px">All requirements</span>
+        <a href="/requirements/tracker" onClick={(e) => { e.preventDefault(); router.push('/requirements/tracker'); }}
+          className="px-4 py-2 text-sm font-medium text-gray-500 hover:text-gray-800 border-b-2 border-transparent -mb-px">Open positions tracker</a>
+      </div>
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
