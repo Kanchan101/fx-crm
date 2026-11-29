@@ -44,6 +44,22 @@ async function uploadCV(fileBuffer, fileName, candidateName) {
   return storagePath;
 }
 
+// Rename an uploaded CV (e.g. candidate_123.pdf -> Ajay_Kumar_123.pdf) without storing a second copy.
+// Returns the new path, or the old path if the rename fails.
+async function renameCV(storagePath, candidateName) {
+  if (!supabase || !storagePath || !candidateName) return storagePath;
+  const cleanName = candidateName.replace(/[^a-zA-Z0-9]/g, '_').substring(0, 30);
+  const ext = storagePath.split('.').pop().toLowerCase();
+  const newPath = `${cleanName}_${Date.now()}.${ext}`;
+  const { error } = await supabase.storage.from('cvs').move(storagePath, newPath);
+  if (error) {
+    console.error('[Storage] Rename error:', error.message);
+    return storagePath;
+  }
+  console.log('[Storage] CV renamed:', storagePath, '->', newPath);
+  return newPath;
+}
+
 // Download CV from Supabase Storage — returns { buffer, fileName, contentType }
 async function downloadCV(storagePath) {
   if (!supabase || !storagePath) return null;
@@ -77,4 +93,4 @@ function getPublicUrl(storagePath) {
   return data?.publicUrl || null;
 }
 
-module.exports = { uploadCV, downloadCV, getPublicUrl };
+module.exports = { uploadCV, renameCV, downloadCV, getPublicUrl };
