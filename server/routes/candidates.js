@@ -4,7 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const { query, transaction } = require('../db');
 const { authenticate, authorize } = require('../middleware/auth');
-const { uploadCV } = require('../lib/storage');
+const { uploadCV, renameCV } = require('../lib/storage');
 const { parseCV: aiParseCV, matchCVtoJD } = require('../lib/ai');
 
 const router = express.Router();
@@ -152,11 +152,10 @@ ${extractedText.substring(0, 8000)}` }]
       }
     }
 
-    // If we got a name from parsing, re-upload with proper name
+    // If we got a name from parsing, rename the stored file (a move, not a second upload)
     if (parsedData.name && cvStoragePath) {
       try {
-        const renamedPath = await uploadCV(fileBuffer, req.file.originalname, parsedData.name);
-        if (renamedPath) cvStoragePath = renamedPath;
+        cvStoragePath = await renameCV(cvStoragePath, parsedData.name);
       } catch (e) { /* keep original path */ }
     }
 
