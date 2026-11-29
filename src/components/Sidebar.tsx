@@ -7,7 +7,7 @@ import { SidebarContext } from '@/app/(dashboard)/layout';
 import { api } from '@/lib/api';
 import {
   LayoutDashboard, Building2, Users, Kanban, Calendar,
-  BarChart3, UserCog, LogOut, ChevronLeft, Briefcase, X, Target,
+  BarChart3, UserCog, LogOut, ChevronLeft, Briefcase, X, Target, TrendingUp,
 } from 'lucide-react';
 import clsx from 'clsx';
 
@@ -15,6 +15,7 @@ interface NavItem { label: string; href: string; icon: React.ElementType; roles?
 
 const NAV_ITEMS: NavItem[] = [
   { label: 'Dashboard', href: '/dashboard', icon: LayoutDashboard },
+  { label: 'My Performance', href: '/my-performance', icon: TrendingUp },
   { label: 'BD Pipeline', href: '/bd', icon: Target, gated: 'bd' },
   { label: 'Requirements', href: '/requirements', icon: Briefcase },
   { label: 'Candidates', href: '/candidates', icon: Users },
