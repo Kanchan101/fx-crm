@@ -154,10 +154,17 @@ router.post('/', authenticate, authorize('Super Admin', 'Account Manager'), asyn
 
     // After sending, update candidate statuses to Client Review Pending
     for (const c of candidates.rows) {
-      await query(
-        `UPDATE pipeline SET status='Client Review Pending', updated_by=$1, updated_at=NOW() WHERE job_id=$2 AND candidate_id=$3 AND status='AM Review Select'`,
+      const moved = await query(
+        `UPDATE pipeline SET status='Client Review Pending', updated_by=$1, updated_at=NOW() WHERE job_id=$2 AND candidate_id=$3 AND status='AM Review Select' RETURNING id`,
         [req.user.id, job_id, c.id]
       );
+      // Log the move so reports and the Open Positions tracker count this submission
+      if (moved.rows[0]) {
+        await query(
+          'INSERT INTO candidate_status_history (pipeline_id,candidate_id,job_id,old_status,new_status,changed_by) VALUES ($1,$2,$3,$4,$5,$6)',
+          [moved.rows[0].id, c.id, job_id, 'AM Review Select', 'Client Review Pending', req.user.id]
+        ).catch(e => console.error('[SendCV] history log failed:', e.message));
+      }
     }
 
     await query(
