@@ -23,7 +23,24 @@ const IST = "'Asia/Kolkata'";
 const num = (v) => Number(v || 0);
 const pct = (a, b) => (b > 0 ? Math.round((a / b) * 100) : 0);
 const inr = (n) => '₹' + Math.round(n).toLocaleString('en-IN');
-const lakh = (n) => '₹' + (n / 100000).toFixed(n >= 1000000 ? 1 : 2).replace(/\.?0+$/, '') + 'L';
+const lakh = (n) => (!n ? '₹0' : n < 100000 ? inr(n) : '₹' + (n / 100000).toFixed(n >= 1000000 ? 1 : 2).replace(/\.?0+$/, '') + 'L');
+
+// Consecutive working days (Mon-Sat) with at least one CV sourced, ending today (or yesterday if today has none yet).
+function streakFrom(days /* [{day:'YYYY-MM-DD', n}] oldest first */) {
+  const byDay = Object.fromEntries(days.map(d => [String(d.day).slice(0, 10), num(d.n)]));
+  const ist = new Date(Date.now() + 330 * 60000);
+  let d = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate()));
+  const key = () => d.toISOString().slice(0, 10);
+  const back = () => { d = new Date(d.getTime() - 86400000); };
+  if (!byDay[key()]) back();                       // today not started yet: don't break the streak
+  let streak = 0;
+  for (let i = 0; i < 120; i++) {
+    if (d.getUTCDay() === 0) { back(); continue; }  // Sundays don't count either way
+    if (!byDay[key()]) break;
+    streak++; back();
+  }
+  return streak;
+}
 const first = (name) => String(name || '').split(' ')[0];
 
 // Current month and Indian financial-year quarter (Apr-Jun, Jul-Sep, Oct-Dec, Jan-Mar), in IST.
@@ -69,7 +86,7 @@ async function buildReport(member, days) {
   const id = member.id;
   const P = periods();
 
-  const [funnel, series, board, myClients, teamClients, amRows, rev, revList, missing, potential, feeRef] = await Promise.all([
+  const [funnel, series, board, myClients, teamClients, amRows, rev, revList, missing, potential, feeRef, activity] = await Promise.all([
     // Funnel for this member: of the CVs sourced in the period, how far each got (works even where history wasn't logged),
     // plus interviews actually held in the period.
     query(`SELECT COUNT(*) AS sourced,
@@ -157,6 +174,10 @@ async function buildReport(member, days) {
     // Average fee per joining, from real placements (member first, then team)
     query(`SELECT AVG(pl.invoice_amount) FILTER (WHERE ca.owner_id = $1) AS mine, AVG(pl.invoice_amount) AS team
        FROM placements pl JOIN candidates ca ON ca.id = pl.candidate_id`, [id]),
+
+    // Daily sourcing for the last 120 days (IST), for the streak
+    query(`SELECT (p.created_at AT TIME ZONE ${IST})::date::text AS day, COUNT(*) AS n ${SOURCED_JOIN}
+       WHERE ca.owner_id = $1 AND p.created_at >= NOW() - interval '120 days' GROUP BY 1 ORDER BY 1`, [id]),
   ]);
 
   const f = Object.fromEntries(Object.entries(funnel.rows[0]).map(([k, v]) => [k, num(v)]));
@@ -200,6 +221,8 @@ async function buildReport(member, days) {
   return {
     member, days, cv_target: target, cv_target_per_week: CV_TARGET_PER_WEEK,
     funnel: f, series: series.rows.map(r => ({ day: r.day, n: num(r.n) })),
+    streak: streakFrom(activity.rows),
+    best_day: Math.max(0, ...series.rows.map(r => num(r.n))),
     leaderboard, top, clients, team_avg_interview_rate: teamAvgRate,
     team_client_rates: Object.values(teamRate).filter(c => c.sourced >= 10).sort((a, b) => b.rate - a.rate),
     am, revenue,
@@ -207,36 +230,37 @@ async function buildReport(member, days) {
   };
 }
 
-// Plain-language observations, computed from the numbers (no AI needed).
+// Plain-language, upbeat observations computed from the numbers (no AI needed).
+// tone: 'win' = something to celebrate, 'boost' = a level-up move, 'info' = good to know.
 function insights({ member, days, target, f, top, leaderboard, clients, teamAvgRate, teamRate, am, revenue }) {
   const out = [];
-  const you = first(member.name);
-  const period = days === 7 ? 'the last 7 days' : `the last ${days} days`;
+  const period = days === 7 ? 'this week' : `the last ${days} days`;
+  const s = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
   // 1. Target
   const tp = pct(f.sourced, target);
-  out.push({ tone: tp >= 100 ? 'good' : tp >= 70 ? 'info' : 'warn',
-    text: `You sourced ${f.sourced} of your ${target}-CV target in ${period} (${tp}%).${tp < 100 ? ` ${target - f.sourced} more to hit it.` : ''}` });
+  if (tp >= 100) out.push({ tone: 'win', text: `Target smashed 🎯 ${f.sourced} CVs against a ${target} target ${period} (${tp}%). Absolute legend.` });
+  else if (f.sourced > 0) out.push({ tone: tp >= 70 ? 'win' : 'boost', text: `${f.sourced}/${target} CVs ${period} (${tp}%). Just ${target - f.sourced} more and the target is yours 💪` });
+  else out.push({ tone: 'boost', text: `Fresh start ✨ ${target} CVs is the target for ${period}. Kick off with the roles where interviews convert best (see below).` });
 
   // 2. Best performer
   if (top && top.sourced > 0) {
     if (top.id === member.id) {
       const second = leaderboard[1];
-      out.push({ tone: 'good', text: `You're the top sourcer for ${period} with ${f.sourced} CVs${second ? `, ahead of ${second.name} (${second.sourced})` : ''}.` });
+      out.push({ tone: 'win', text: `You're #1 on the leaderboard 👑 ${f.sourced} CVs${second ? `, ahead of ${second.name} (${second.sourced})` : ''}. Keep the crown.` });
     } else {
       const gap = pct(top.sourced - f.sourced, top.sourced);
-      out.push({ tone: 'info', text: `${top.name} sourced the most in ${period}: ${top.sourced} CVs against a ${target} target. You sourced ${f.sourced}, ${gap}% fewer than ${first(top.name)}.` });
+      out.push({ tone: 'boost', text: `${top.name} is leading with ${top.sourced} CVs. You're at ${f.sourced}, ${gap}% behind. ${s(top.sourced - f.sourced, 'more CV')} and you're level 🚀` });
     }
   }
 
   // 3. Sourcing to interview
   if (f.sourced > 0) {
-    const reached = f.reached_interview ?? clients.reduce((s, c) => s + c.reached, 0);
+    const reached = f.reached_interview ?? clients.reduce((t, c) => t + c.reached, 0);
     const rate = pct(reached, f.sourced);
-    out.push({ tone: rate >= teamAvgRate ? 'good' : 'warn',
-      text: `You sourced ${f.sourced} CVs in ${period}: ${f.submitted ?? 0} reached the client and ${reached} reached interview (${rate}%). The team average is ${teamAvgRate}%. ${f.interviews} interview${f.interviews === 1 ? ' was' : 's were'} held for your candidates in this period.` });
-  } else {
-    out.push({ tone: 'warn', text: `No CVs sourced in ${period} yet. Start with the open roles where interviews convert best (see below).` });
+    out.push(rate >= teamAvgRate
+      ? { tone: 'win', text: `Quality on point ✅ ${rate}% of your CVs reached interview (team average ${teamAvgRate}%). ${f.submitted ?? 0} reached the client and ${s(f.interviews, 'interview')} happened ${period}.` }
+      : { tone: 'boost', text: `${f.submitted ?? 0} of your ${f.sourced} CVs reached the client and ${reached} reached interview (${rate}%, team average ${teamAvgRate}%). Sharper screening on must-haves = more interviews 🎯` });
   }
 
   // 4. Client concentration vs conversion
@@ -244,30 +268,31 @@ function insights({ member, days, target, f, top, leaderboard, clients, teamAvgR
   if (big) {
     const better = Object.values(teamRate).filter(c => c.client !== big.client && c.sourced >= 10 && c.open_roles > 0 && c.rate > (big.team_rate ?? big.rate))
       .sort((a, b) => b.rate - a.rate)[0];
-    out.push({ tone: better ? 'warn' : 'info',
-      text: `${big.share}% of your CVs went to ${big.client}, where ${big.team_rate ?? big.rate}% of the team's CVs reach interview.` +
-        (better ? ` ${better.client} converts at ${better.rate}% and has ${better.open_roles} open role${better.open_roles === 1 ? '' : 's'}: worth shifting some effort there.` : '') });
+    out.push(better
+      ? { tone: 'boost', text: `Pro move 💡 ${big.share}% of your CVs went to ${big.client} (${big.team_rate ?? big.rate}% reach interview). ${better.client} converts at ${better.rate}% with ${s(better.open_roles, 'open role')}. Worth a shot.` }
+      : { tone: 'info', text: `${big.client} is your main focus (${big.share}% of your CVs), with ${big.team_rate ?? big.rate}% of the team's CVs reaching interview there.` });
   }
 
   // 5. Account manager view
   for (const a of am.slice(0, 3)) {
-    const weak = a.contributors <= 2 || (a.cvs >= 10 && a.interviews <= 2);
-    out.push({ tone: weak ? 'warn' : 'info',
-      text: `You're AM for ${a.client}: ${a.contributors} team member${a.contributors === 1 ? '' : 's'} worked your ${a.open_roles} open role${a.open_roles === 1 ? '' : 's'} in ${period}, sourcing ${a.cvs} CVs, ${a.submitted} submitted, ${a.interviews} interview${a.interviews === 1 ? '' : 's'}.` +
-        (a.contributors <= 2 ? ' Ask for more recruiters on these roles.' : a.cvs >= 10 && a.interviews <= 2 ? ' Few CVs are converting: recheck the JD and screening with the client.' : '') });
+    const base = `Your ${a.client} desk: ${s(a.contributors, 'teammate')} worked your ${s(a.open_roles, 'open role')} ${period}, with ${a.cvs} CVs, ${a.submitted} submitted, ${s(a.interviews, 'interview')}.`;
+    if (a.contributors <= 2) out.push({ tone: 'boost', text: `${base} Rally more recruiters onto it 📣` });
+    else if (a.cvs >= 10 && a.interviews <= 2) out.push({ tone: 'boost', text: `${base} Quick JD and screening sync with the client could unlock more interviews 🔓` });
+    else out.push({ tone: 'win', text: `${base} Nice team effort 🙌` });
   }
 
   // 6. Revenue
   const m = revenue.month;
   if (m.target > 0) {
-    out.push({ tone: m.achieved >= m.target ? 'good' : 'info',
-      text: `Revenue for ${m.label}: ${lakh(m.achieved)} of ${lakh(m.target)} (${pct(m.achieved, m.target)}%).` +
-        (m.remaining > 0 && revenue.joins_needed_month ? ` ${lakh(m.remaining)} to go: about ${revenue.joins_needed_month} joining${revenue.joins_needed_month === 1 ? '' : 's'} at an average fee of ${inr(revenue.avg_fee)}.` : '') });
+    if (m.achieved >= m.target) out.push({ tone: 'win', text: `Money moves 💸 ${lakh(m.achieved)} of your ${lakh(m.target)} target for ${m.label}. Target done!` });
+    else out.push({ tone: 'info', text: `${m.label}: ${lakh(m.achieved)} of ${lakh(m.target)} (${pct(m.achieved, m.target)}%).` +
+      (revenue.joins_needed_month ? ` ${lakh(m.remaining)} to go, about ${s(revenue.joins_needed_month, 'joining')} at ${lakh(revenue.avg_fee)} each 💸` : '') });
   } else {
     out.push({ tone: 'info', text: 'No revenue target set yet. A Super Admin can set it on this page.' });
   }
   if (revenue.missing_details.length) {
-    out.push({ tone: 'warn', text: `${revenue.missing_details.length} joined candidate${revenue.missing_details.length === 1 ? ' is' : 's are'} missing the offered CTC, so ${revenue.missing_details.length === 1 ? 'it isn\'t' : 'they aren\'t'} counted in revenue yet. Add the details below.` });
+    const n = revenue.missing_details.length;
+    out.push({ tone: 'boost', text: `${s(n, 'joining')} of yours ${n === 1 ? "isn't" : "aren't"} counted in revenue yet. Add the offered CTC below to claim ${n === 1 ? 'it' : 'them'} 🏆` });
   }
   return out;
 }
