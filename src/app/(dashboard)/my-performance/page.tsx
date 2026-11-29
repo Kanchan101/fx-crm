@@ -488,7 +488,7 @@ export default function MyPerformancePage() {
                 </div>
               </div>
             )}
-            <MissingDetails rows={r.missing_details} onSaved={load} />
+            {isAdmin && <MissingDetails rows={r.missing_details} onSaved={load} />}
           </Card>
 
           <div className="grid gap-5 lg:grid-cols-2">
