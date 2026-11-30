@@ -60,7 +60,57 @@ function periods(now = new Date()) {
       daysLeft: Math.round((monthEnd.getTime() - today) / 86400000) },
     quarter: { start: qStart.toISOString().slice(0, 10), end: qEnd.toISOString().slice(0, 10), label: `Q${qNum} FY${String(fy).slice(2)}-${String(fy + 1).slice(2)}`,
       daysLeft: Math.round((qEnd.getTime() - today) / 86400000) },
+    fy: { start: iso(fy, 3, 1), end: iso(fy + 1, 2, 31), label: `FY${String(fy).slice(2)}-${String(fy + 1).slice(2)}`, year: fy },
+    monthKey: iso(y, m, 1).slice(0, 7),
   };
+}
+
+// The 12 months of a financial year (Apr to Mar) as { key: 'YYYY-MM', label: 'Apr' }.
+function fyMonths(fyYear) {
+  return Array.from({ length: 12 }, (_, i) => {
+    const d = new Date(Date.UTC(fyYear, 3 + i, 1));
+    return { key: d.toISOString().slice(0, 7), label: d.toLocaleString('en-IN', { month: 'short', timeZone: 'UTC' }) };
+  });
+}
+
+// Revenue month by month for this financial year, per member.
+// Achieved = the figure a Super Admin entered for that month (member_monthly_revenue), otherwise the joinings recorded that month.
+// Target  = the month's own target if one was entered, otherwise the member's current monthly target.
+async function revenueBook(ids) {
+  const P = periods();
+  const months = fyMonths(P.fy.year);
+  const [entered, joined, defaults] = await Promise.all([
+    query(`SELECT member_id, to_char(month, 'YYYY-MM') AS m, achieved, target FROM member_monthly_revenue
+       WHERE member_id = ANY($1::uuid[]) AND month BETWEEN $2 AND $3`, [ids, P.fy.start, P.fy.end])
+      .catch(() => ({ rows: [] })),   // table not created yet: fall back to joinings
+    query(`SELECT ca.owner_id AS member_id, to_char(pl.joining_date, 'YYYY-MM') AS m, SUM(pl.invoice_amount) AS amount, COUNT(*) AS n
+       FROM placements pl JOIN candidates ca ON ca.id = pl.candidate_id
+       WHERE ca.owner_id = ANY($1::uuid[]) AND pl.joining_date BETWEEN $2 AND $3 GROUP BY 1, 2`, [ids, P.fy.start, P.fy.end]),
+    query('SELECT member_id, monthly_revenue_target FROM member_targets WHERE member_id = ANY($1::uuid[])', [ids]),
+  ]);
+  const idx = (rows) => { const o = {}; for (const r of rows) (o[r.member_id] = o[r.member_id] || {})[r.m] = r; return o; };
+  const E = idx(entered.rows), J = idx(joined.rows);
+  const D = Object.fromEntries(defaults.rows.map(r => [r.member_id, num(r.monthly_revenue_target)]));
+  const qKeys = new Set(months.filter(mo => mo.key >= P.quarter.start.slice(0, 7) && mo.key <= P.quarter.end.slice(0, 7)).map(mo => mo.key));
+  const out = {};
+  for (const id of ids) {
+    const rows = months.map(mo => {
+      const e = E[id]?.[mo.key], j = J[id]?.[mo.key];
+      const manual = e && e.achieved != null;
+      return { ...mo, target: e && e.target != null ? num(e.target) : (D[id] || 0), achieved: manual ? num(e.achieved) : num(j?.amount),
+        joins: num(j?.n), source: manual ? 'entered' : 'joinings', target_set: !!(e && e.target != null), current: mo.key === P.monthKey, future: mo.key > P.monthKey };
+    });
+    const sum = (list, k) => list.reduce((s, r) => s + r[k], 0);
+    const cur = rows.find(r => r.current) || { target: D[id] || 0, achieved: 0, joins: 0 };
+    const q = rows.filter(r => qKeys.has(r.key));
+    const ytd = rows.filter(r => !r.future);
+    out[id] = { months: rows, default_target: D[id] || 0,
+      month: { target: cur.target, achieved: cur.achieved },
+      quarter: { target: sum(q, 'target'), achieved: sum(q, 'achieved'), joins: sum(q, 'joins') },
+      ytd: { target: sum(ytd, 'target'), achieved: sum(ytd, 'achieved') },
+      year_target: sum(rows, 'target') };
+  }
+  return out;
 }
 
 // Who is being viewed: yourself, or anyone if you are a Super Admin.
@@ -142,14 +192,8 @@ async function buildReport(member, days, { admin = false } = {}) {
        WHERE j.am_id = $1 AND j.status IN ('Open','On Hold')
        GROUP BY c.id, c.name ORDER BY cvs DESC`, [id, days]),
 
-    // Revenue achieved this month and quarter, plus target
-    query(`SELECT
-        (SELECT COALESCE(monthly_revenue_target, 0) FROM member_targets WHERE member_id = $1) AS monthly_target,
-        COALESCE(SUM(pl.invoice_amount) FILTER (WHERE pl.joining_date BETWEEN $2 AND $3), 0) AS month_achieved,
-        COALESCE(SUM(pl.invoice_amount) FILTER (WHERE pl.joining_date BETWEEN $4 AND $5), 0) AS quarter_achieved,
-        COUNT(*) FILTER (WHERE pl.joining_date BETWEEN $4 AND $5) AS quarter_joins
-       FROM placements pl JOIN candidates ca ON ca.id = pl.candidate_id WHERE ca.owner_id = $1`,
-      [id, P.month.start, P.month.end, P.quarter.start, P.quarter.end]),
+    // Revenue month by month for this financial year (entered figures, else joinings), with targets
+    revenueBook([id]),
 
     // Placements this quarter
     query(`SELECT pl.id, ca.name AS candidate, j.title, c.name AS client, pl.joining_date, pl.offered_ctc, pl.fee_percent, pl.invoice_amount
@@ -199,13 +243,14 @@ async function buildReport(member, days, { admin = false } = {}) {
     submitted: num(r.submitted), interviews: num(r.interviews), contributor_names: r.contributor_names || [],
   }));
 
-  const R = rev.rows[0];
-  const monthlyTarget = num(R.monthly_target), quarterlyTarget = monthlyTarget * 3;
+  const B = rev[id];
+  const monthlyTarget = B.month.target, quarterlyTarget = B.quarter.target;
   const pot = potential.rows[0];
   const avgFee = num(feeRef.rows[0].mine) || num(feeRef.rows[0].team) || num(pot.est_fee) || 0;
   const revenue = {
-    month: { ...P.month, target: monthlyTarget, achieved: num(R.month_achieved) },
-    quarter: { ...P.quarter, target: quarterlyTarget, achieved: num(R.quarter_achieved), joins: num(R.quarter_joins) },
+    month: { ...P.month, target: monthlyTarget, achieved: B.month.achieved },
+    quarter: { ...P.quarter, target: quarterlyTarget, achieved: B.quarter.achieved, joins: B.quarter.joins },
+    fy: { ...P.fy, ytd_target: B.ytd.target, ytd_achieved: B.ytd.achieved, year_target: B.year_target, months: B.months },
     placements: revList.rows.map(r => ({ ...r, offered_ctc: num(r.offered_ctc), invoice_amount: num(r.invoice_amount), fee_percent: num(r.fee_percent) })),
     // Offer details for past joinings are entered by Super Admins only, so only they see this list.
     missing_details: admin ? missing.rows.map(r => ({ ...r, fee_percent: num(r.fee_percent) })) : [],
@@ -291,6 +336,15 @@ function insights({ member, days, target, f, top, leaderboard, clients, teamAvgR
   } else {
     out.push({ tone: 'info', text: 'No revenue target set yet. A Super Admin can set it on this page.' });
   }
+  const fy = revenue.fy;
+  if (fy && fy.ytd_target > 0) {
+    const yp = pct(fy.ytd_achieved, fy.ytd_target);
+    const best = fy.months.filter(mo => !mo.future && mo.achieved > 0).sort((a, b) => b.achieved - a.achieved)[0];
+    out.push({ tone: yp >= 100 ? 'win' : yp >= 60 ? 'info' : 'boost',
+      text: `${fy.label} so far: ${lakh(fy.ytd_achieved)} of ${lakh(fy.ytd_target)} (${yp}%).` +
+        (best ? ` Best month: ${best.label} at ${lakh(best.achieved)}${best.achieved >= best.target && best.target ? ' 🔥' : ''}.` : '') +
+        (yp >= 100 ? ' Ahead of the year. Legend 🏆' : '') });
+  }
   if (revenue.missing_details.length) {
     const n = revenue.missing_details.length;
     out.push({ tone: 'info', text: `${s(n, 'joining')} ${n === 1 ? "isn't" : "aren't"} counted in revenue yet. Add the offered CTC below (Super Admin only).` });
@@ -321,6 +375,7 @@ router.post('/strategies', authenticate, async (req, res) => {
       best_converting_clients_with_open_roles: r.team_client_rates.filter(c => c.open_roles > 0).slice(0, 5),
       as_account_manager: r.am,
       revenue: { month: r.revenue.month, quarter: r.revenue.quarter, avg_fee: r.revenue.avg_fee,
+        year_so_far: { target: r.revenue.fy.ytd_target, achieved: r.revenue.fy.ytd_achieved, by_month: r.revenue.fy.months.filter(mo => !mo.future).map(mo => ({ month: mo.label, target: mo.target, achieved: mo.achieved })) },
         pipeline_now: r.revenue.pipeline, missing_offer_details: r.revenue.missing_details.length },
     };
     const out = await callClaude(`You are a recruitment team coach at an Indian staffing firm. Fee is 8.33% of a joiner's offered fixed CTC.
@@ -344,17 +399,15 @@ router.get('/team', authenticate, authorize('Super Admin'), async (req, res) => 
         (SELECT COUNT(*) FROM interviews i JOIN candidates ca ON ca.id = i.candidate_id WHERE ca.owner_id = t.id
            AND i.interview_date >= (NOW() - make_interval(days => $1))::date AND i.interview_date <= CURRENT_DATE AND COALESCE(i.outcome,'') <> 'Cancelled') AS interviews,
         COALESCE(mt.monthly_revenue_target, 0) AS monthly_target,
-        (SELECT COALESCE(SUM(pl.invoice_amount), 0) FROM placements pl JOIN candidates ca ON ca.id = pl.candidate_id
-           WHERE ca.owner_id = t.id AND pl.joining_date BETWEEN $2 AND $3) AS month_achieved,
-        (SELECT COALESCE(SUM(pl.invoice_amount), 0) FROM placements pl JOIN candidates ca ON ca.id = pl.candidate_id
-           WHERE ca.owner_id = t.id AND pl.joining_date BETWEEN $4 AND $5) AS quarter_achieved,
         (SELECT COUNT(*) FROM pipeline p JOIN candidates ca ON ca.id = p.candidate_id WHERE ca.owner_id = t.id AND p.status = 'Joined'
            AND NOT EXISTS (SELECT 1 FROM placements pl WHERE pl.pipeline_id = p.id)) AS missing_details
        FROM team t LEFT JOIN member_targets mt ON mt.member_id = t.id
-       WHERE t.is_active ORDER BY t.role DESC, t.name`, [days, P.month.start, P.month.end, P.quarter.start, P.quarter.end]);
-    res.json({ days, cv_target: Math.round(CV_TARGET_PER_WEEK / 7 * days), month: P.month, quarter: P.quarter,
-      team: r.rows.map(x => ({ ...x, sourced: num(x.sourced), interviews: num(x.interviews), monthly_target: num(x.monthly_target),
-        month_achieved: num(x.month_achieved), quarter_achieved: num(x.quarter_achieved), missing_details: num(x.missing_details) })) });
+       WHERE t.is_active ORDER BY t.role DESC, t.name`, [days]);
+    const book = await revenueBook(r.rows.map(x => x.id));
+    res.json({ days, cv_target: Math.round(CV_TARGET_PER_WEEK / 7 * days), month: P.month, quarter: P.quarter, fy: P.fy,
+      team: r.rows.map(x => { const b = book[x.id]; return { ...x, sourced: num(x.sourced), interviews: num(x.interviews), monthly_target: num(x.monthly_target),
+        month_target: b.month.target, month_achieved: b.month.achieved, quarter_target: b.quarter.target, quarter_achieved: b.quarter.achieved,
+        ytd_target: b.ytd.target, ytd_achieved: b.ytd.achieved, missing_details: num(x.missing_details) }; }) });
   } catch (err) { console.error('Team performance error:', err); res.status(500).json({ error: 'Server error' }); }
 });
 
@@ -413,5 +466,43 @@ router.get('/missing', authenticate, authorize('Super Admin'), async (req, res) 
   } catch (err) { console.error('Missing placements error:', err); res.status(500).json({ error: 'Server error' }); }
 });
 
+// GET /api/performance/monthly — Super Admin: everyone's revenue month by month for this financial year
+router.get('/monthly', authenticate, authorize('Super Admin'), async (req, res) => {
+  try {
+    const P = periods();
+    const t = await query(`SELECT id, name FROM team WHERE is_active AND role <> 'Super Admin' ORDER BY name`);
+    const book = await revenueBook(t.rows.map(x => x.id));
+    res.json({ fy: P.fy, month_key: P.monthKey, months: fyMonths(P.fy.year),
+      members: t.rows.map(x => ({ id: x.id, name: x.name, default_target: book[x.id].default_target, months: book[x.id].months,
+        ytd_target: book[x.id].ytd.target, ytd_achieved: book[x.id].ytd.achieved })) });
+  } catch (err) { console.error('Monthly revenue error:', err); res.status(500).json({ error: 'Server error' }); }
+});
+
+// PUT /api/performance/monthly/:memberId/:month { achieved?, target? } — Super Admin. Rupees; null or '' clears the value.
+router.put('/monthly/:memberId/:month', authenticate, authorize('Super Admin'), async (req, res) => {
+  try {
+    const { memberId, month } = req.params;
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return res.status(400).json({ error: 'Month must look like 2026-11.' });
+    const clean = (v) => (v === null || v === '' ? null : Number(v));
+    const sets = {};
+    for (const k of ['achieved', 'target']) {
+      if (!(k in (req.body || {}))) continue;
+      const v = clean(req.body[k]);
+      if (v !== null && (!Number.isFinite(v) || v < 0 || v > 1e9)) return res.status(400).json({ error: `Enter ${k} in rupees.` });
+      sets[k] = v === null ? null : Math.round(v * 100) / 100;
+    }
+    if (!Object.keys(sets).length) return res.status(400).json({ error: 'Nothing to update' });
+    const cols = Object.keys(sets);
+    await query(`INSERT INTO member_monthly_revenue (member_id, month, ${cols.join(', ')}, updated_by, updated_at)
+       VALUES ($1, ($2 || '-01')::date, ${cols.map((_, i) => `$${i + 4}`).join(', ')}, $3, NOW())
+       ON CONFLICT (member_id, month) DO UPDATE SET ${cols.map(c => `${c} = EXCLUDED.${c}`).join(', ')}, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+      [memberId, month, req.user.id, ...cols.map(c => sets[c])]);
+    await query(`DELETE FROM member_monthly_revenue WHERE member_id = $1 AND month = ($2 || '-01')::date AND achieved IS NULL AND target IS NULL`, [memberId, month]);
+    await query('INSERT INTO activity_log (user_id, action, entity_type, entity_id, details) VALUES ($1,$2,$3,$4,$5)',
+      [req.user.id, 'SET_MONTHLY_REVENUE', 'team', memberId, JSON.stringify({ month, ...sets })]);
+    res.json({ ok: true });
+  } catch (err) { console.error('Set monthly revenue error:', err); res.status(500).json({ error: 'Server error' }); }
+});
+
 module.exports = router;
-module.exports._test = { periods, insights, buildReport };
+module.exports._test = { periods, insights, buildReport, fyMonths, revenueBook };
