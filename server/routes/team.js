@@ -9,7 +9,7 @@ const router = express.Router();
 router.get('/', authenticate, async (req, res) => {
   try {
     const result = await query(`
-      SELECT t.id, t.name, t.email, t.role, t.phone, t.is_active, t.last_login, t.created_at,
+      SELECT t.id, t.name, t.email, t.role, t.designation, t.phone, t.is_active, t.last_login, t.created_at,
         (SELECT COUNT(*) FROM candidates c WHERE c.owner_id = t.id) as total_candidates,
         (SELECT COUNT(*) FROM pipeline p
          JOIN candidates c ON c.id = p.candidate_id
@@ -33,7 +33,7 @@ router.get('/', authenticate, async (req, res) => {
 router.get('/:id', authenticate, async (req, res) => {
   try {
     const result = await query(
-      'SELECT id, name, email, role, phone, is_active, last_login, created_at FROM team WHERE id = $1',
+      'SELECT id, name, email, role, designation, phone, is_active, last_login, created_at FROM team WHERE id = $1',
       [req.params.id]
     );
     if (result.rows.length === 0) return res.status(404).json({ error: 'Team member not found' });
@@ -47,7 +47,7 @@ router.get('/:id', authenticate, async (req, res) => {
 // POST /api/team — add team member (Super Admin only)
 router.post('/', authenticate, authorize('Super Admin'), async (req, res) => {
   try {
-    const { name, email, password, role, phone } = req.body;
+    const { name, email, password, role, phone, designation } = req.body;
     if (!name || !email || !password || !role) {
       return res.status(400).json({ error: 'Name, email, password, and role are required' });
     }
@@ -64,8 +64,8 @@ router.post('/', authenticate, authorize('Super Admin'), async (req, res) => {
 
     const hash = await bcrypt.hash(password, 12);
     const result = await query(
-      'INSERT INTO team (name, email, password_hash, role, phone) VALUES ($1,$2,$3,$4,$5) RETURNING id, name, email, role, phone, is_active, created_at',
-      [name, email, hash, role, phone || null]
+      'INSERT INTO team (name, email, password_hash, role, phone, designation) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, name, email, role, designation, phone, is_active, created_at',
+      [name, email, hash, role, phone || null, (designation || '').trim() || null]
     );
 
     await query(
@@ -83,18 +83,22 @@ router.post('/', authenticate, authorize('Super Admin'), async (req, res) => {
 // PUT /api/team/:id — update team member (Super Admin only)
 router.put('/:id', authenticate, authorize('Super Admin'), async (req, res) => {
   try {
-    const { name, email, role, phone, is_active, password } = req.body;
+    const { name, email, role, phone, is_active, password, designation } = req.body;
+    // Designation (job title, e.g. "HR Head") is optional; when not sent it is left as it was.
+    const des = designation === undefined ? null : String(designation).trim();
 
     let sql, params;
     if (password) {
       const hash = await bcrypt.hash(password, 12);
-      sql = `UPDATE team SET name=$1, email=$2, role=$3, phone=$4, is_active=$5, password_hash=$6, updated_at=NOW() WHERE id=$7
-             RETURNING id, name, email, role, phone, is_active, created_at`;
-      params = [name, email, role, phone || null, is_active, hash, req.params.id];
+      sql = `UPDATE team SET name=$1, email=$2, role=$3, phone=$4, is_active=$5, password_hash=$6,
+             designation = CASE WHEN $8::text IS NULL THEN designation ELSE NULLIF($8::text, '') END, updated_at=NOW() WHERE id=$7
+             RETURNING id, name, email, role, designation, phone, is_active, created_at`;
+      params = [name, email, role, phone || null, is_active, hash, req.params.id, des];
     } else {
-      sql = `UPDATE team SET name=$1, email=$2, role=$3, phone=$4, is_active=$5, updated_at=NOW() WHERE id=$6
-             RETURNING id, name, email, role, phone, is_active, created_at`;
-      params = [name, email, role, phone || null, is_active, req.params.id];
+      sql = `UPDATE team SET name=$1, email=$2, role=$3, phone=$4, is_active=$5,
+             designation = CASE WHEN $7::text IS NULL THEN designation ELSE NULLIF($7::text, '') END, updated_at=NOW() WHERE id=$6
+             RETURNING id, name, email, role, designation, phone, is_active, created_at`;
+      params = [name, email, role, phone || null, is_active, req.params.id, des];
     }
 
     const result = await query(sql, params);
