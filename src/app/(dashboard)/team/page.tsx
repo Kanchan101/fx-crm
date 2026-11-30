@@ -14,6 +14,7 @@ interface TeamMember {
   name: string;
   email: string;
   role: string;
+  designation?: string | null;
   phone: string;
   is_active: boolean;
   last_login: string;
@@ -26,7 +27,7 @@ interface TeamMember {
 
 const ROLES = ['Super Admin', 'Account Manager', 'Recruiter'];
 
-const emptyForm = { name: '', email: '', password: '', role: 'Recruiter', phone: '', is_active: true };
+const emptyForm = { name: '', email: '', password: '', role: 'Recruiter', designation: '', phone: '', is_active: true };
 
 export default function TeamPage() {
   const { user, isRole } = useAuth();
@@ -82,6 +83,7 @@ export default function TeamPage() {
       email: member.email,
       password: '',
       role: member.role,
+      designation: member.designation || '',
       phone: member.phone || '',
       is_active: member.is_active,
     });
@@ -96,7 +98,7 @@ export default function TeamPage() {
     setSaving(true);
     setError('');
     try {
-      const payload: any = { name: form.name, email: form.email, role: form.role, phone: form.phone, is_active: form.is_active };
+      const payload: any = { name: form.name, email: form.email, role: form.role, designation: form.designation, phone: form.phone, is_active: form.is_active };
       if (form.password) payload.password = form.password;
 
       if (editingMember) {
@@ -222,6 +224,7 @@ export default function TeamPage() {
                       <div className={clsx('inline-flex items-center gap-1.5 px-2 py-1 rounded-md border text-xs font-medium mb-4', roleColor(member.role))}>
                         <Icon className="w-3 h-3" />{member.role}
                       </div>
+                      {member.designation && <span className="ml-2 inline-flex items-center px-2 py-1 rounded-md bg-violet-50 text-violet-700 border border-violet-100 text-xs font-medium mb-4">{member.designation}</span>}
 
                       <div className="grid grid-cols-2 gap-3">
                         <div className="bg-gray-50 rounded-lg p-2.5 text-center">
@@ -294,6 +297,12 @@ export default function TeamPage() {
                     className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm bg-white">
                     {ROLES.map(r => <option key={r} value={r}>{r}</option>)}
                   </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-600 mb-1">Designation</label>
+                  <input type="text" value={form.designation} placeholder="e.g. HR Head" maxLength={100}
+                    onChange={(e) => setForm({ ...form, designation: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm" />
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-gray-600 mb-1">Phone</label>
