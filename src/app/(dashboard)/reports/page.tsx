@@ -155,7 +155,7 @@ function TargetDashboard({ days }: { days: number }) {
               </tr>
             </thead>
             <tbody>
-              {monthly.members.map((m: any) => (
+              {[...monthly.members].sort((x: any, y: any) => (y.ytd_achieved - x.ytd_achieved) || x.name.localeCompare(y.name)).map((m: any) => (
                 <tr key={m.id}>
                   <td className="pr-4 py-1 font-medium text-gray-900 whitespace-nowrap">{m.name}</td>
                   {months.map((mo: any) => {
