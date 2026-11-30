@@ -108,7 +108,7 @@ export default function Sidebar() {
             {!collapsed && (
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-medium truncate">{user?.name}</p>
-                <p className="text-[11px] text-gray-500 truncate">{user?.role}</p>
+                <p className="text-[11px] text-gray-500 truncate">{user?.designation || user?.role}</p>
               </div>
             )}
           </div>
@@ -155,7 +155,7 @@ export default function Sidebar() {
             <div className="w-8 h-8 rounded-full bg-fx-700 flex items-center justify-center text-xs font-medium shrink-0">{initials}</div>
             <div className="flex-1 min-w-0">
               <p className="text-sm font-medium truncate">{user?.name}</p>
-              <p className="text-[11px] text-gray-500 truncate">{user?.role}</p>
+              <p className="text-[11px] text-gray-500 truncate">{user?.designation || user?.role}</p>
             </div>
           </div>
           <button onClick={handleLogout}
