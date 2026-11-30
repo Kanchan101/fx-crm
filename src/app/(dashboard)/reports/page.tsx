@@ -50,7 +50,8 @@ function TargetDashboard({ days }: { days: number }) {
   if (err) return <div className="bg-white rounded-xl border p-6 text-sm text-red-600">{err}</div>;
   if (!team || !monthly) return <div className="flex justify-center py-16"><div className="w-8 h-8 border-2 border-fx-600 border-t-transparent rounded-full animate-spin" /></div>;
 
-  const people = team.team.filter((m: any) => m.role !== 'Super Admin' || m.ytd_target > 0);
+  const people = team.team;   // everyone, including Super Admins, so no revenue is missed
+  const sourcers = people.filter((m: any) => m.role !== 'Super Admin');
   const sum = (k: string) => people.reduce((s: number, m: any) => s + (m[k] || 0), 0);
   const cvTarget = team.cv_target;
   const totals = [
@@ -58,8 +59,8 @@ function TargetDashboard({ days }: { days: number }) {
     { label: team.quarter.label, a: sum('quarter_achieved'), t: sum('quarter_target') },
     { label: `${team.fy.label} so far`, a: sum('ytd_achieved'), t: sum('ytd_target') },
   ];
-  const cvSum = sum('sourced'), cvTeamTarget = cvTarget * people.length;
-  const rows = [...people].sort((a: any, b: any) => (pctOf(b.ytd_achieved, b.ytd_target) ?? -1) - (pctOf(a.ytd_achieved, a.ytd_target) ?? -1));
+  const cvSum = sum('sourced'), cvTeamTarget = cvTarget * sourcers.length;   // CV target applies to sourcers only
+  const rows = [...people].sort((a: any, b: any) => ((pctOf(b.ytd_achieved, b.ytd_target) ?? -1) - (pctOf(a.ytd_achieved, a.ytd_target) ?? -1)) || (b.ytd_achieved - a.ytd_achieved));
   const months = monthly.months.filter((mo: any) => mo.key <= monthly.month_key);
 
   return (
@@ -111,13 +112,14 @@ function TargetDashboard({ days }: { days: number }) {
                     </td>
                   );
                 };
-                const cvp = pctOf(m.sourced, cvTarget);
+                const isSA = m.role === 'Super Admin';
+                const cvp = isSA ? null : pctOf(m.sourced, cvTarget);
                 const gap = Math.max(0, m.ytd_target - m.ytd_achieved);
                 return (
                   <tr key={m.id} className="border-b border-gray-50 hover:bg-gray-50">
                     <td className="px-4 py-3"><p className="font-medium text-gray-900">{m.name}</p><p className="text-[10px] text-gray-400">{m.designation || m.role}</p></td>
                     <td className="px-3 py-3 w-32">
-                      <div className="flex items-center justify-between gap-2"><span className="tabular-nums font-medium">{m.sourced}<span className="text-gray-400 font-normal"> / {cvTarget}</span></span><PctChip v={cvp} /></div>
+                      <div className="flex items-center justify-between gap-2"><span className="tabular-nums font-medium">{m.sourced}{!isSA && <span className="text-gray-400 font-normal"> / {cvTarget}</span>}</span>{!isSA && <PctChip v={cvp} />}</div>
                       <MiniBar v={cvp} />
                     </td>
                     <td className="px-3 py-3 text-center tabular-nums">{m.interviews}</td>
