@@ -197,9 +197,10 @@ function TeamAdmin({ days, onOpen }: { days: number; onOpen: (id: string) => voi
   if (err) return <p className="text-sm text-red-600">{err}</p>;
   if (!data) return <p className="text-sm text-gray-400">Loading team…</p>;
   return (
+    <>
     <Card title="Team overview" emoji="🛠️" right={<span className="inline-flex items-center gap-1 text-xs text-gray-400"><Lock className="w-3 h-3" />Super Admin only</span>}>
       <div className="overflow-x-auto">
-        <table className="w-full text-sm min-w-[720px]">
+        <table className="w-full text-sm min-w-[820px]">
           <thead>
             <tr className="text-left text-xs text-gray-500 border-b border-gray-100">
               <th className="py-2 pr-3 font-medium">Member</th>
@@ -208,6 +209,7 @@ function TeamAdmin({ days, onOpen }: { days: number; onOpen: (id: string) => voi
               <th className="py-2 pr-3 font-medium">Monthly target (₹ lakh)</th>
               <th className="py-2 pr-3 font-medium">{data.month.label}</th>
               <th className="py-2 pr-3 font-medium">{data.quarter.label}</th>
+              <th className="py-2 pr-3 font-medium">{data.fy?.label} so far</th>
               <th className="py-2 font-medium" />
             </tr>
           </thead>
@@ -224,9 +226,10 @@ function TeamAdmin({ days, onOpen }: { days: number; onOpen: (id: string) => voi
                     <button onClick={() => saveTarget(m.id)} className="text-xs font-semibold text-indigo-600 hover:underline">{saved === m.id ? 'Saved ✓' : 'Save'}</button>
                   </div>
                 </td>
-                <td className="py-2 pr-3 tabular-nums">{lakh(m.month_achieved)}{m.monthly_target ? <span className="text-gray-400"> / {lakh(m.monthly_target)}</span> : ''}</td>
-                <td className="py-2 pr-3 tabular-nums">{lakh(m.quarter_achieved)}{m.monthly_target ? <span className="text-gray-400"> / {lakh(m.monthly_target * 3)}</span> : ''}
+                <td className="py-2 pr-3 tabular-nums">{lakh(m.month_achieved)}{m.month_target ? <span className="text-gray-400"> / {lakh(m.month_target)}</span> : ''}</td>
+                <td className="py-2 pr-3 tabular-nums">{lakh(m.quarter_achieved)}{m.quarter_target ? <span className="text-gray-400"> / {lakh(m.quarter_target)}</span> : ''}
                   {m.missing_details > 0 && <span className="ml-2 text-xs text-amber-700">{m.missing_details} to claim</span>}</td>
+                <td className="py-2 pr-3 tabular-nums whitespace-nowrap">{lakh(m.ytd_achieved)}{m.ytd_target ? <span className="text-gray-400"> / {lakh(m.ytd_target)}</span> : ''}</td>
                 <td className="py-2 text-right"><button onClick={() => onOpen(m.id)} className="text-xs font-semibold text-indigo-600 hover:underline whitespace-nowrap">Open page</button></td>
               </tr>
             ))}
@@ -234,6 +237,124 @@ function TeamAdmin({ days, onOpen }: { days: number; onOpen: (id: string) => voi
         </table>
       </div>
       <MissingDetails rows={missing} onSaved={load} showOwner />
+    </Card>
+    <MonthlyGrid onSaved={load} />
+    </>
+  );
+}
+
+function FyJourney({ fy }: { fy: any }) {
+  if (!fy || !fy.months) return null;
+  const max = Math.max(1, ...fy.months.map((m: any) => Math.max(m.target, m.achieved)));
+  const yp = pct(fy.ytd_achieved, fy.ytd_target);
+  const hits = fy.months.filter((m: any) => !m.future && m.target > 0 && m.achieved >= m.target).length;
+  return (
+    <div className="mt-5 rounded-2xl border border-gray-100 p-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-xs text-gray-500">🗓️ {fy.label} so far (April to now)</p>
+          <p className="mt-1 text-2xl font-extrabold text-gray-900 tabular-nums">{lakh(fy.ytd_achieved)}<span className="text-sm font-medium text-gray-400"> / {lakh(fy.ytd_target)}</span></p>
+        </div>
+        <div className="text-right">
+          <p className={clsx('text-2xl font-extrabold tabular-nums', yp >= 100 ? 'text-emerald-600' : 'text-violet-700')}>{yp}%</p>
+          {hits > 0 && <p className="text-xs text-gray-500">{hits} month{hits === 1 ? '' : 's'} on target 🔥</p>}
+        </div>
+      </div>
+      <div className="mt-2"><Bar value={fy.ytd_achieved} max={fy.ytd_target} tone={yp >= 100 ? 'good' : 'brand'} /></div>
+      <div className="mt-5 flex items-stretch gap-1 sm:gap-1.5 h-36" aria-label="Revenue by month">
+        {fy.months.map((m: any) => {
+          const hit = m.target > 0 && m.achieved >= m.target;
+          const h = m.future ? 0 : (m.achieved / max) * 100;
+          return (
+            <div key={m.key} className="flex-1 min-w-0 flex flex-col" title={`${m.label}: ${lakh(m.achieved)} of ${lakh(m.target)}`}>
+              <div className="relative flex-1">
+                {m.target > 0 && <div className="absolute inset-x-0 border-t-2 border-dashed border-amber-300" style={{ bottom: `${(m.target / max) * 100}%` }} />}
+                {!m.future && m.achieved > 0 && <span className="absolute inset-x-0 text-center text-[9px] font-semibold text-gray-600 tabular-nums" style={{ bottom: `calc(${h}% + 2px)` }}>{(m.achieved / 100000).toFixed(1)}</span>}
+                <div className={clsx('absolute bottom-0 inset-x-0 rounded-t-md',
+                  m.future ? 'bg-gray-50' : hit ? 'bg-gradient-to-t from-emerald-400 to-teal-300' : m.achieved ? 'bg-gradient-to-t from-indigo-500 to-fuchsia-400' : 'bg-gray-100')}
+                  style={{ height: `${Math.max(2, h)}%` }} />
+              </div>
+              <span className={clsx('mt-1 text-center text-[10px]', m.current ? 'font-bold text-violet-700' : 'text-gray-400')}>{m.label}</span>
+            </div>
+          );
+        })}
+      </div>
+      <p className="mt-2 text-[11px] text-gray-400">Bars show revenue each month in ₹ lakh. The dashed line is that month&apos;s target. Green means target hit.</p>
+    </div>
+  );
+}
+
+function MonthlyGrid({ onSaved }: { onSaved: () => void }) {
+  const [data, setData] = useState<any>(null);
+  const [err, setErr] = useState('');
+  const [edit, setEdit] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    try { setData(await call('/api/performance/monthly')); } catch (e: any) { setErr(e.message); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  if (err) return <p className="text-sm text-red-600">{err}</p>;
+  if (!data) return null;
+  const months = data.months.filter((mo: any) => mo.key <= data.month_key);
+  const save = async (memberId: string, key: string, field: 'achieved' | 'target') => {
+    const k = `${memberId}|${key}|${field}`;
+    if (edit[k] === undefined) return;
+    setSaving(k); setErr('');
+    try {
+      await call(`/api/performance/monthly/${memberId}/${key}`, { method: 'PUT', body: JSON.stringify({ [field]: edit[k] === '' ? null : Number(edit[k]) }) });
+      setEdit(e => { const n = { ...e }; delete n[k]; return n; });
+      await load(); onSaved();
+    } catch (e: any) { setErr(e.message); }
+    finally { setSaving(null); }
+  };
+  const input = (memberId: string, key: string, field: 'achieved' | 'target', current: string, placeholder: string, small?: boolean) => {
+    const k = `${memberId}|${key}|${field}`;
+    return (
+      <input type="number" min="0" step="1" inputMode="decimal" value={edit[k] ?? current} placeholder={placeholder}
+        aria-label={`${field === 'achieved' ? 'Achieved' : 'Target'} for ${key}`}
+        onChange={e => setEdit(s => ({ ...s, [k]: e.target.value }))} onBlur={() => save(memberId, key, field)}
+        onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+        className={clsx('w-24 px-1.5 py-1 border rounded-md tabular-nums', small ? 'text-[11px] text-gray-500 border-dashed border-gray-200' : 'text-xs border-gray-200',
+          saving === k && 'opacity-50')} />
+    );
+  };
+  return (
+    <Card title={`Monthly revenue: ${data.fy.label}`} emoji="📒" right={<span className="inline-flex items-center gap-1 text-xs text-gray-400"><Lock className="w-3 h-3" />Super Admin only</span>}>
+      <p className="mb-3 text-xs text-gray-500">Top box: revenue achieved that month (₹). Dashed box: that month&apos;s target (empty = their current monthly target). Saves when you leave the box. An entered figure replaces joinings for that month.</p>
+      <div className="overflow-x-auto">
+        <table className="text-sm min-w-max">
+          <thead>
+            <tr className="text-left text-xs text-gray-500 border-b border-gray-100">
+              <th className="py-2 pr-3 font-medium sticky left-0 bg-white">Member</th>
+              {months.map((mo: any) => <th key={mo.key} className="py-2 pr-2 font-medium">{mo.label}</th>)}
+              <th className="py-2 pl-2 font-medium">{data.fy.label} so far</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.members.map((m: any) => (
+              <tr key={m.id} className="border-b border-gray-50 align-top">
+                <td className="py-2 pr-3 font-medium text-gray-900 whitespace-nowrap sticky left-0 bg-white">{m.name}</td>
+                {months.map((mo: any) => {
+                  const c = m.months.find((x: any) => x.key === mo.key) || {};
+                  return (
+                    <td key={mo.key} className="py-2 pr-2">
+                      <div className="flex flex-col gap-1">
+                        {input(m.id, mo.key, 'achieved', c.source === 'entered' ? String(c.achieved) : '', c.source === 'joinings' && c.achieved ? String(c.achieved) : '0')}
+                        {input(m.id, mo.key, 'target', c.target_set ? String(c.target) : '', String(m.default_target || 'target'), true)}
+                      </div>
+                    </td>
+                  );
+                })}
+                <td className="py-2 pl-2 tabular-nums whitespace-nowrap">
+                  <span className={clsx('font-semibold', m.ytd_achieved >= m.ytd_target && m.ytd_target ? 'text-emerald-600' : 'text-gray-900')}>{lakh(m.ytd_achieved)}</span>
+                  <span className="text-gray-400"> / {lakh(m.ytd_target)}</span>
+                  <p className="text-xs text-gray-400">{pct(m.ytd_achieved, m.ytd_target)}%</p>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </Card>
   );
 }
@@ -453,6 +574,7 @@ export default function MyPerformancePage() {
                 );
               })}
             </div>
+            <FyJourney fy={r.fy} />
             <div className="mt-4 grid grid-cols-3 gap-3 text-center">
               {[['🗂️', 'With client', r.pipeline.with_client], ['🎤', 'Interviewing', r.pipeline.interviewing], ['📝', 'Offered', r.pipeline.offered]].map(([e, l, v]: any) => (
                 <div key={l} className="rounded-xl bg-gray-50 py-3"><p className="text-xl font-extrabold tabular-nums">{v}</p><p className="text-xs text-gray-500"><span aria-hidden>{e}</span> {l}</p></div>
@@ -549,7 +671,7 @@ export default function MyPerformancePage() {
         </>
       )}
 
-      {isAdmin && <TeamAdmin days={days} onOpen={(id) => { setMemberId(id); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />}
+      {isAdmin && <div className="space-y-5"><TeamAdmin days={days} onOpen={(id) => { setMemberId(id); window.scrollTo({ top: 0, behavior: 'smooth' }); }} /></div>}
     </div>
   );
 }
