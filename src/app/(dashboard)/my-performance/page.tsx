@@ -256,7 +256,7 @@ function FyJourney({ fy }: { fy: any }) {
           <p className="mt-1 text-2xl font-extrabold text-gray-900 tabular-nums">{lakh(fy.ytd_achieved)}<span className="text-sm font-medium text-gray-400"> / {lakh(fy.ytd_target)}</span></p>
         </div>
         <div className="text-right">
-          <p className={clsx('text-2xl font-extrabold tabular-nums', yp >= 100 ? 'text-emerald-600' : 'text-violet-700')}>{yp}%</p>
+          <p className={clsx('text-2xl font-extrabold tabular-nums', yp >= 100 ? 'text-emerald-600' : 'text-violet-700')}>{fy.ytd_target ? `${yp}%` : ''}</p>
           {hits > 0 && <p className="text-xs text-gray-500">{hits} month{hits === 1 ? '' : 's'} on target 🔥</p>}
         </div>
       </div>
