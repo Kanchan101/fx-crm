@@ -11,7 +11,7 @@ router.post('/login', async (req, res) => {
     if (!email || !password) return res.status(400).json({ error: 'Email and password required' });
 
     const result = await query(
-      'SELECT id, name, email, password_hash, role, is_active FROM team WHERE LOWER(email) = LOWER($1)', [email.trim()]
+      'SELECT id, name, email, password_hash, role, designation, is_active FROM team WHERE LOWER(email) = LOWER($1)', [email.trim()]
     );
     if (result.rows.length === 0) return res.status(401).json({ error: 'Invalid credentials' });
 
@@ -28,7 +28,7 @@ router.post('/login', async (req, res) => {
     );
 
     const token = generateToken(user);
-    res.json({ token, user: { id: user.id, name: user.name, email: user.email, role: user.role } });
+    res.json({ token, user: { id: user.id, name: user.name, email: user.email, role: user.role, designation: user.designation || null } });
   } catch (err) {
     console.error('Login error:', err);
     res.status(500).json({ error: 'Server error' });
@@ -38,7 +38,7 @@ router.post('/login', async (req, res) => {
 router.get('/me', authenticate, async (req, res) => {
   try {
     const result = await query(
-      'SELECT id, name, email, role, phone, is_active, last_login, created_at FROM team WHERE id = $1', [req.user.id]
+      'SELECT id, name, email, role, designation, phone, is_active, last_login, created_at FROM team WHERE id = $1', [req.user.id]
     );
     if (result.rows.length === 0) return res.status(404).json({ error: 'User not found' });
     res.json({ user: result.rows[0] });
