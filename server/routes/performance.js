@@ -470,7 +470,7 @@ router.get('/missing', authenticate, authorize('Super Admin'), async (req, res) 
 router.get('/monthly', authenticate, authorize('Super Admin'), async (req, res) => {
   try {
     const P = periods();
-    const t = await query(`SELECT id, name FROM team WHERE is_active AND role <> 'Super Admin' ORDER BY name`);
+    const t = await query(`SELECT id, name FROM team WHERE is_active ORDER BY name`);   // everyone, so Super Admins' revenue is counted too
     const book = await revenueBook(t.rows.map(x => x.id));
     res.json({ fy: P.fy, month_key: P.monthKey, months: fyMonths(P.fy.year),
       members: t.rows.map(x => ({ id: x.id, name: x.name, default_target: book[x.id].default_target, months: book[x.id].months,
