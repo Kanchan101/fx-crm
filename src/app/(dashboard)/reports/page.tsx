@@ -173,6 +173,33 @@ function TargetDashboard({ days }: { days: number }) {
                 </tr>
               ))}
             </tbody>
+            <tfoot>
+              <tr className="border-t-2 border-gray-200">
+                <td className="pr-4 pt-2 pb-1 font-bold text-gray-900 whitespace-nowrap">Team total</td>
+                {months.map((mo: any) => {
+                  let a = 0, t = 0;
+                  for (const m of monthly.members) { const c = m.months.find((x: any) => x.key === mo.key); if (c) { a += c.achieved; t += c.target; } }
+                  const p = pctOf(a, t);
+                  return (
+                    <td key={mo.key} className="px-1 pt-2 pb-1">
+                      <div title={`${mo.label}: ${lakh(a)} of ${lakh(t)}`}
+                        className={clsx('w-16 rounded-md py-1 text-center tabular-nums font-bold ring-1 ring-inset ring-black/5',
+                          !a ? 'bg-gray-100 text-gray-400' : p === null ? 'bg-sky-100 text-sky-800' : p >= 100 ? 'bg-emerald-200 text-emerald-900' : p >= 60 ? 'bg-amber-200 text-amber-900' : 'bg-red-100 text-red-800')}>
+                        {a ? (a / 100000).toFixed(1) : '–'}
+                        <span className="block text-[9px] font-medium opacity-70">of {(t / 100000).toFixed(1)}</span>
+                      </div>
+                    </td>
+                  );
+                })}
+                <td className="pl-3 pt-2 pb-1 whitespace-nowrap tabular-nums">
+                  {(() => {
+                    const a = monthly.members.reduce((s: number, m: any) => s + m.ytd_achieved, 0);
+                    const t = monthly.members.reduce((s: number, m: any) => s + m.ytd_target, 0);
+                    return <><span className="font-bold">{lakh(a)}</span><span className="text-gray-400"> / {lakh(t)}</span> <PctChip v={pctOf(a, t)} /></>;
+                  })()}
+                </td>
+              </tr>
+            </tfoot>
           </table>
         </div>
         <p className="mt-3 text-[11px] text-gray-400">Figures in ₹ lakh. Monthly figures and targets are edited in My Performance → Monthly revenue.</p>
