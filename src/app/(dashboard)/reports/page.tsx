@@ -8,14 +8,187 @@ import clsx from 'clsx';
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
 
+const lakh = (n: number) => {
+  if (!n) return '₹0';
+  if (n >= 100000) return `₹${(n / 100000).toFixed(n >= 1000000 ? 1 : 2).replace(/\.?0+$/, '')}L`;
+  return `₹${Math.round(n).toLocaleString('en-IN')}`;
+};
+const pctOf = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 100) : null);
+const daysAgo = (n: number) => { const d = new Date(); d.setDate(d.getDate() - n); return d.toISOString().split('T')[0]; };
+
+function PctChip({ v }: { v: number | null }) {
+  if (v === null) return <span className="text-[10px] text-gray-300">no target</span>;
+  return (
+    <span className={clsx('px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums',
+      v >= 100 ? 'bg-emerald-100 text-emerald-700' : v >= 60 ? 'bg-amber-100 text-amber-700' : 'bg-red-50 text-red-600')}>{v}%</span>
+  );
+}
+
+function MiniBar({ v }: { v: number | null }) {
+  const w = v === null ? 0 : Math.min(100, v);
+  return (
+    <div className="h-1.5 w-full rounded-full bg-gray-100 overflow-hidden mt-1">
+      <div className={clsx('h-full rounded-full', (v ?? 0) >= 100 ? 'bg-emerald-500' : (v ?? 0) >= 60 ? 'bg-amber-400' : 'bg-red-400')} style={{ width: `${w}%` }} />
+    </div>
+  );
+}
+
+// Super Admin only: revenue and sourcing against target for every team member.
+function TargetDashboard({ days }: { days: number }) {
+  const [team, setTeam] = useState<any>(null);
+  const [monthly, setMonthly] = useState<any>(null);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    const h = { Authorization: `Bearer ${getToken()}` };
+    setErr('');
+    Promise.all([
+      fetch(`${API}/api/performance/team?days=${days}`, { headers: h }).then(r => r.ok ? r.json() : Promise.reject(r.status)),
+      fetch(`${API}/api/performance/monthly`, { headers: h }).then(r => r.ok ? r.json() : Promise.reject(r.status)),
+    ]).then(([t, m]) => { setTeam(t); setMonthly(m); }).catch(() => setErr('Could not load targets. Only Super Admins can see this report.'));
+  }, [days]);
+
+  if (err) return <div className="bg-white rounded-xl border p-6 text-sm text-red-600">{err}</div>;
+  if (!team || !monthly) return <div className="flex justify-center py-16"><div className="w-8 h-8 border-2 border-fx-600 border-t-transparent rounded-full animate-spin" /></div>;
+
+  const people = team.team.filter((m: any) => m.role !== 'Super Admin' || m.ytd_target > 0);
+  const sum = (k: string) => people.reduce((s: number, m: any) => s + (m[k] || 0), 0);
+  const cvTarget = team.cv_target;
+  const totals = [
+    { label: team.month.label, a: sum('month_achieved'), t: sum('month_target') },
+    { label: team.quarter.label, a: sum('quarter_achieved'), t: sum('quarter_target') },
+    { label: `${team.fy.label} so far`, a: sum('ytd_achieved'), t: sum('ytd_target') },
+  ];
+  const cvSum = sum('sourced'), cvTeamTarget = cvTarget * people.length;
+  const rows = [...people].sort((a: any, b: any) => (pctOf(b.ytd_achieved, b.ytd_target) ?? -1) - (pctOf(a.ytd_achieved, a.ytd_target) ?? -1));
+  const months = monthly.months.filter((mo: any) => mo.key <= monthly.month_key);
+
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {totals.map(t => {
+          const p = pctOf(t.a, t.t);
+          return (
+            <div key={t.label} className="bg-white rounded-xl border border-gray-100 p-4">
+              <p className="text-[10px] uppercase font-semibold text-gray-400">Team revenue · {t.label}</p>
+              <p className="mt-1 text-xl font-bold text-gray-900 tabular-nums">{lakh(t.a)}<span className="text-xs font-medium text-gray-400"> / {lakh(t.t)}</span></p>
+              <div className="flex items-center gap-2"><div className="flex-1"><MiniBar v={p} /></div><PctChip v={p} /></div>
+            </div>
+          );
+        })}
+        <div className="bg-white rounded-xl border border-gray-100 p-4">
+          <p className="text-[10px] uppercase font-semibold text-gray-400">CVs sourced · last {days} days</p>
+          <p className="mt-1 text-xl font-bold text-gray-900 tabular-nums">{cvSum}<span className="text-xs font-medium text-gray-400"> / {cvTeamTarget}</span></p>
+          <div className="flex items-center gap-2"><div className="flex-1"><MiniBar v={pctOf(cvSum, cvTeamTarget)} /></div><PctChip v={pctOf(cvSum, cvTeamTarget)} /></div>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-xl border border-gray-100 overflow-hidden">
+        <div className="px-4 pt-4 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-gray-900">Target vs performance by team member</h3>
+          <span className="text-[11px] text-gray-400">Sorted by {team.fy.label} achievement · CV target {cvTarget} for {days} days (42 a week)</span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs min-w-[860px]">
+            <thead>
+              <tr className="bg-gray-50 border-y border-gray-100 mt-3">
+                <th className="text-left px-4 py-3 font-semibold text-gray-600">Team Member</th>
+                <th className="text-left px-3 py-3 font-semibold text-gray-600">CVs ({days}d)</th>
+                <th className="text-center px-3 py-3 font-semibold text-gray-600">Interviews</th>
+                <th className="text-left px-3 py-3 font-semibold text-gray-600">{team.month.label}</th>
+                <th className="text-left px-3 py-3 font-semibold text-gray-600">{team.quarter.label}</th>
+                <th className="text-left px-3 py-3 font-semibold text-gray-600">{team.fy.label} so far</th>
+                <th className="text-right px-4 py-3 font-semibold text-gray-600">Gap to FY so far</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((m: any) => {
+                const cell = (a: number, t: number) => {
+                  const p = pctOf(a, t);
+                  return (
+                    <td className="px-3 py-3 w-40">
+                      <div className="flex items-center justify-between gap-2"><span className="tabular-nums font-medium text-gray-900">{lakh(a)}<span className="text-gray-400 font-normal"> / {lakh(t)}</span></span><PctChip v={p} /></div>
+                      <MiniBar v={p} />
+                    </td>
+                  );
+                };
+                const cvp = pctOf(m.sourced, cvTarget);
+                const gap = Math.max(0, m.ytd_target - m.ytd_achieved);
+                return (
+                  <tr key={m.id} className="border-b border-gray-50 hover:bg-gray-50">
+                    <td className="px-4 py-3"><p className="font-medium text-gray-900">{m.name}</p><p className="text-[10px] text-gray-400">{m.designation || m.role}</p></td>
+                    <td className="px-3 py-3 w-32">
+                      <div className="flex items-center justify-between gap-2"><span className="tabular-nums font-medium">{m.sourced}<span className="text-gray-400 font-normal"> / {cvTarget}</span></span><PctChip v={cvp} /></div>
+                      <MiniBar v={cvp} />
+                    </td>
+                    <td className="px-3 py-3 text-center tabular-nums">{m.interviews}</td>
+                    {cell(m.month_achieved, m.month_target)}
+                    {cell(m.quarter_achieved, m.quarter_target)}
+                    {cell(m.ytd_achieved, m.ytd_target)}
+                    <td className="px-4 py-3 text-right tabular-nums">{m.ytd_target ? (gap ? <span className="text-red-600 font-semibold">{lakh(gap)}</span> : <span className="text-emerald-600 font-semibold">Ahead ✓</span>) : '—'}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-xl border border-gray-100 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h3 className="text-sm font-semibold text-gray-900">Month by month: revenue against each month&apos;s target</h3>
+          <div className="flex items-center gap-3 text-[10px] text-gray-500">
+            <span className="inline-flex items-center gap-1"><span className="w-3 h-3 rounded bg-emerald-200" />100%+</span>
+            <span className="inline-flex items-center gap-1"><span className="w-3 h-3 rounded bg-amber-200" />60–99%</span>
+            <span className="inline-flex items-center gap-1"><span className="w-3 h-3 rounded bg-red-100" />1–59%</span>
+            <span className="inline-flex items-center gap-1"><span className="w-3 h-3 rounded bg-gray-100" />Nil</span>
+          </div>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="text-xs min-w-max">
+            <thead>
+              <tr className="text-gray-500">
+                <th className="text-left pr-4 py-2 font-semibold">Team Member</th>
+                {months.map((mo: any) => <th key={mo.key} className="px-1 py-2 font-semibold text-center w-16">{mo.label}</th>)}
+                <th className="pl-3 py-2 font-semibold text-left">{monthly.fy.label} so far</th>
+              </tr>
+            </thead>
+            <tbody>
+              {monthly.members.map((m: any) => (
+                <tr key={m.id}>
+                  <td className="pr-4 py-1 font-medium text-gray-900 whitespace-nowrap">{m.name}</td>
+                  {months.map((mo: any) => {
+                    const c = m.months.find((x: any) => x.key === mo.key) || { achieved: 0, target: 0 };
+                    const p = pctOf(c.achieved, c.target);
+                    return (
+                      <td key={mo.key} className="px-1 py-1">
+                        <div title={`${mo.label}: ${lakh(c.achieved)} of ${lakh(c.target)}`}
+                          className={clsx('w-16 rounded-md py-1.5 text-center tabular-nums',
+                            !c.achieved ? 'bg-gray-100 text-gray-400' : p === null ? 'bg-sky-100 text-sky-800' : p >= 100 ? 'bg-emerald-200 text-emerald-900 font-semibold' : p >= 60 ? 'bg-amber-200 text-amber-900' : 'bg-red-100 text-red-800')}>
+                          {c.achieved ? (c.achieved / 100000).toFixed(1) : '–'}
+                        </div>
+                      </td>
+                    );
+                  })}
+                  <td className="pl-3 py-1 whitespace-nowrap tabular-nums"><span className="font-semibold">{lakh(m.ytd_achieved)}</span><span className="text-gray-400"> / {lakh(m.ytd_target)}</span> <PctChip v={pctOf(m.ytd_achieved, m.ytd_target)} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="mt-3 text-[11px] text-gray-400">Figures in ₹ lakh. Monthly figures and targets are edited in My Performance → Monthly revenue.</p>
+      </div>
+    </div>
+  );
+}
+
 export default function ReportsPage() {
   const { isRole } = useAuth();
+  const isSuperAdmin = isRole('Super Admin');
   const [activeTab, setActiveTab] = useState('performance');
-  const [dateFrom, setDateFrom] = useState(() => {
-    const d = new Date(); d.setDate(d.getDate() - 30);
-    return d.toISOString().split('T')[0];
-  });
+  const [preset, setPreset] = useState<number | null>(30);
+  const [dateFrom, setDateFrom] = useState(() => daysAgo(30));
   const [dateTo, setDateTo] = useState(() => new Date().toISOString().split('T')[0]);
+  const applyPreset = (n: number) => { setPreset(n); setDateFrom(daysAgo(n)); setDateTo(new Date().toISOString().split('T')[0]); };
   const [loading, setLoading] = useState(true);
 
   // Data
@@ -61,6 +234,7 @@ export default function ReportsPage() {
     { id: 'performance', label: 'Team Performance', icon: Users },
     { id: 'conversion', label: 'Conversion & Rejection', icon: Target },
     { id: 'tat', label: 'TAT Analysis', icon: Clock },
+    ...(isSuperAdmin ? [{ id: 'targets', label: 'Target vs Performance', icon: TrendingUp }] : []),
   ];
 
   const funnelRate = (num: number, den: number) => den > 0 ? ((num / den) * 100).toFixed(1) + '%' : '—';
@@ -68,20 +242,32 @@ export default function ReportsPage() {
   return (
     <div className="space-y-5">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-gray-900">Reports</h1>
           <p className="text-xs text-gray-400">Analytics & team performance</p>
         </div>
-        <div className="flex items-center gap-3">
-          <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} className="px-3 py-1.5 border border-gray-200 rounded-lg text-xs" />
-          <span className="text-xs text-gray-400">to</span>
-          <input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} className="px-3 py-1.5 border border-gray-200 rounded-lg text-xs" />
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="inline-flex rounded-lg bg-gray-100 p-0.5" role="group" aria-label="Quick date range">
+            {[7, 30, 90].map(n => (
+              <button key={n} onClick={() => applyPreset(n)} aria-pressed={preset === n}
+                className={clsx('px-3 py-1 rounded-md text-xs font-medium transition-colors', preset === n ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700')}>
+                {n} days
+              </button>
+            ))}
+          </div>
+          {activeTab !== 'targets' && (
+            <div className="flex items-center gap-2">
+              <input type="date" value={dateFrom} onChange={e => { setDateFrom(e.target.value); setPreset(null); }} className="px-3 py-1.5 border border-gray-200 rounded-lg text-xs" aria-label="From date" />
+              <span className="text-xs text-gray-400">to</span>
+              <input type="date" value={dateTo} onChange={e => { setDateTo(e.target.value); setPreset(null); }} className="px-3 py-1.5 border border-gray-200 rounded-lg text-xs" aria-label="To date" />
+            </div>
+          )}
         </div>
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-1 bg-gray-100 rounded-lg p-1 w-fit">
+      <div className="flex flex-wrap items-center gap-1 bg-gray-100 rounded-lg p-1 w-fit max-w-full">
         {tabs.map(tab => {
           const Icon = tab.icon;
           return (
@@ -94,7 +280,9 @@ export default function ReportsPage() {
         })}
       </div>
 
-      {loading ? (
+      {activeTab === 'targets' && isSuperAdmin ? (
+        <TargetDashboard days={preset || 30} />
+      ) : loading ? (
         <div className="flex justify-center py-16"><div className="w-8 h-8 border-2 border-fx-600 border-t-transparent rounded-full animate-spin" /></div>
       ) : (
         <>
